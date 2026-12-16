@@ -1,0 +1,183 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HECATE · G3M PRO 控制台</title>
+<link rel="stylesheet" href="/light.css">
+<header><div class="logo"><svg viewBox="0 0 36 32" fill="currentColor"><path d="M0 30 12 2h8L8 30zm12 0 7-16h8L20 30zm12-20 4-8h8l-4 8z"/></svg>HECATE <span class="desktop">鼠标控制台</span></div><div class="row"><i id="dot"></i><span id="connection">读取中</span><span id="battery"></span><button class="btn" id="profiles">配置方案</button><button class="icon" id="help" aria-label="使用帮助">?</button></div></header>
+<nav><button>按键设置</button><button>性能设置</button><button>宏管理</button><button>鼠标设置</button></nav>
+<main id="main"><section id="controls"></section><aside><div class="caption"><small>HECATE　 /　 G SERIES</small><h1>G3M Pro <span>升级版</span></h1></div>
+<div class="art"><div class="orbit"></div><img id="photo" src="/assets/p1.png" alt="G3M Pro 升级版 极光白"><button class="icon" id="angle" title="切换展示角度" aria-label="切换展示角度">⤾</button></div>
+<div class="row colors" id="colors"></div>
+<div class="stats" id="stats"></div></aside>
+<article><div id="panel"></div></article></main>
+<footer><span id="msg" role="status"></span><div class="row"><button class="btn" id="undo">撤销修改</button><button class="primary" id="save">应用到鼠标</button></div></footer>
+<dialog id="modal"><h2 id="heading"></h2><div id="details"></div><div class="row end"><button class="btn" id="cancel">取消</button><button class="primary" id="yes">确认</button></div></dialog>
+<script src="/material.bundle.js"></script><script src="/tools.js"></script><script>
+const $=id=>document.getElementById(id),tabs=[document.querySelector('nav button:nth-child(2)'),null,document.querySelector('nav button'),document.querySelector('nav button:nth-child(3)'),document.querySelector('nav button:nth-child(4)'),$('profiles')],seed={"values": {"0": 1, "10": 1, "169": 8, "171": 1, "175": 0, "177": 0, "185": 0, "2": 6, "4": 2, "173": 6, "181": 0, "183": 6, "12": 400, "44": "#ff0000", "16": 800, "48": "#00ff00", "20": 1600, "52": "#00ff96", "24": 3200, "56": "#ff6400", "28": 6400, "60": "#0000ff", "32": 12000, "64": "#ff00ff", "96": "[1,1,0]", "100": "[1,2,0]", "104": "[1,4,0]", "108": "[1,8,0]", "112": "[1,16,0]"}, "count": 6}
+const names={0:'回报率',4:'当前档位',10:'抬升高度',169:'按键防抖',171:'运动同步',175:'直线修正',177:'波纹修正',185:'功耗模式'}
+const readStore=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}}
+function store(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch{message('浏览器存储不可用，配置未保存',true);return false}}
+let base=readStore('last')?.values?.[2]?readStore('last'):seed,draft={...base.values,...readStore('pending')},profiles=readStore('profiles')||[],tab=0,live=false,busy=false,reason='正在读取设备…',retry,invalid=false
+const edits=()=>Object.fromEntries(Object.entries(draft).filter(([k,v])=>v!==base.values[k]))
+const key=()=>12+4*draft[4],hz=v=>1000/v
+const valid=n=>Number.isInteger(n)&&n>=50&&n<=32000&&n%(n>6000?100:50)===0
+function message(t,w=false){$('msg').textContent=t;$('msg').className=w?'warn':''}
+function pretty(k,v){
+ if(k==='range')return v?'开启':'关闭'
+ k=+k
+ if(k>=96&&k<=112)return describe(v)
+ if(k>=44&&k<=64)return v
+ if(k===2)return v+' 档'
+ if(k===173||k===183)return duration(v)
+ if(k===0)return hz(v)+' Hz'
+ if(k===4)return '第 '+(v+1)+' 档'
+ if(k===10)return v+' mm'
+ if(k===169)return v+' ms'
+ if(k===185)return v?'高性能':'低功耗'
+ if(k>=12&&k<=32)return v+' DPI'
+ return v?'开':'关'
+}
+function review(title,items,action,fn){
+ $('heading').textContent=title;$('details').replaceChildren()
+ for(const text of items){let p=document.createElement('p');p.textContent=text;$('details').append(p)}
+ $('yes').textContent=action;$('yes').onclick=()=>{$('modal').close();fn?.()}
+ $('cancel').hidden=!fn;$('modal').showModal()
+}
+$('cancel').onclick=()=>$('modal').close()
+$('help').onclick=()=>review('使用 G3M PRO',['将接收器插入 Mac 并选择 2.4G 模式，或只连接 USB 数据线。移动唤醒后自动连接。','点击档位可切换并编辑。点选已保存的档位会即时切换。增删档位或编辑参数会更新草稿，点击应用并确认后才写入。性能页下方显示鼠标当前参数。','方案保存在当前浏览器中。可导入 backups 文件夹内的 配置备份，仅恢复可识别的调节项。','非官方社区工具 · 蓝牙模式不可用。'],'知道了')
+function status(){
+ const count=Object.keys(edits()).length
+ $('save').disabled=!live||busy||!count||invalid
+ $('undo').disabled=busy||(!count&&!invalid)
+ $('save').textContent=count?'应用到鼠标 ('+count+')':'应用到鼠标'
+ $('connection').textContent=busy?'通信中':live?base.link+' · 已连接':reason.includes('休眠')?'休眠中': '离线编辑'
+ $('dot').className=live?'live':''
+ $('battery').textContent=live?(base.charging?'充电 ':'')+base.battery+'%':''
+ if($('actual'))$('actual').textContent=live?[base.values[12+base.values[4]*4]+' DPI',hz(base.values[0])+' Hz',base.values[185]?'HP':'LP',base.values[10]+' mm'].join('  ·  '):'离线草稿 · 等待自动连接'
+ $('stats').innerHTML=[['灵敏度',base.values[12+base.values[4]*4]??'—','DPI'],['回报率',base.values[0]?hz(base.values[0]):'—','Hz'],[live?(base.charging?'充电中':'剩余电量'):'配置来源',live?base.battery+'%':base.id?'上次读取':'默认示例','']].map(([l,v,u])=>'<div><small>'+l+'</small><strong>'+v+' <small>'+u+'</small></strong></div>').join('')
+ $('photo').style.setProperty('--glow',draft[key()+32]||'#1ab5aa')
+ message(invalid?'请输入 50–32000，6000 以内步进 50，以上步进 100':reason||(!live?'离线编辑 · 正在自动同步':count?count+' 项修改待确认':'已与鼠标同步'),invalid||!live)
+}
+function change(k,v,redraw=true){
+ draft[k]=v;reason=live?'':'离线草稿 · 重连后可应用';invalid=false
+ if(redraw)render();else status()
+ store('pending',edits())
+}
+function group(k,pairs){
+ return '<div class="group">'+pairs.map(([v,t])=>'<button data-key="'+k+'" data-val="'+v+'" aria-pressed="'+(draft[k]===v)+'" class="'+(draft[k]===v?'active':'')+'">'+t+'</button>').join('')+'</div>'
+}
+function block(k,desc,control){return '<div class="block"><h2>'+names[k]+'</h2><p>'+desc+'</p>'+(k in draft?control:'<p>此设备未提供有效参数</p>')+'</div>'}
+function render(){
+ stopRecording();positionPins()
+ $('main').dataset.tab=tab
+ $('controls').replaceChildren()
+ tabs.forEach((t,i)=>{if(!t)return;t.className=(i===5?'btn ':'')+(tab===i?'active':'');t.setAttribute('aria-pressed',tab===i)})
+ const p=$('panel'),v=draft[key()]
+ if(tab===0){
+ p.innerHTML='<h2>DPI 档位</h2><div class="bank">'+Array.from({length:draft[2]},(_,i)=>{
+ const n=draft[12+i*4],on=draft[4]===i
+ return '<div class="stage"><button class="pick '+(on?'active':'')+'" data-key="4" data-val="'+i+'" aria-label="档位 '+(i+1)+'，'+n+' DPI" aria-pressed="'+on+'" '+(!n||!(4 in draft)?'disabled':'')+'><small><i style="background:'+safeColor(draft[44+i*4])+'"></i>0'+(i+1)+'</small><span>'+(n??'—')+'</span></button><button class="remove" data-remove="'+i+'" title="删除第 '+(i+1)+' 档" aria-label="删除第 '+(i+1)+' 档" '+(draft[2]<=1||busy?'disabled':'')+'>×</button></div>'
+ }).join('')+'<button id="addStage" aria-label="新增档位" title="'+(draft[2]>=6?'已达到 6 档上限':'新增档位')+'" '+(draft[2]>=6||busy?'disabled':'')+'>＋</button></div>'+
+ (v?'<div class="adjust"><div class="row spread"><b>档位 0'+(draft[4]+1)+'</b><label class="row mut">指示色 <input id="color" type="color" aria-label="档位指示色" value="'+safeColor(draft[key()+32])+'"></label></div><div class="row spread"><label><input id="dpi" aria-label="DPI 数值" type="number" min="50" max="32000" step="50" class="number" value="'+v+'"><em class="mono">DPI</em></label><div class="row"><button class="icon" id="minus" aria-label="降低 DPI">−</button><button class="icon" id="plus" aria-label="提高 DPI">+</button></div></div><md-slider aria-label="灵敏度" id="slider" min="1" max="380" value="'+(v<=6000?v/50:120+(v-6000)/100)+'"></md-slider><div class="row spread"><small>50</small><small>32 000</small></div></div>':'<p>当前档位不可编辑</p>')+
+ block(0,'鼠标每秒向电脑发送数据的次数。',group(0,[8,4,2,1].map(n=>[n,hz(n)+' Hz'])))
+ p.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>removeStage(+b.dataset.remove))
+ $('addStage').onclick=addStage
+ arrangeCards()
+ if(v){
+ $('color').disabled=!(key()+32 in draft)
+ $('color').onchange=e=>change(key()+32,e.target.value)
+ const set=n=>{
+ invalid=!valid(n)
+ $('dpi').setAttribute('aria-invalid',invalid)
+ if(invalid){status();return}
+ $('dpi').value=n;$('dpi').step=n>6000?100:50;$('slider').value=n<=6000?n/50:120+(n-6000)/100
+ p.querySelector('.bank .active span').textContent=n;change(key(),n,false);arrangeCards()
+ }
+ $('dpi').oninput=e=>set(+e.target.value)
+ $('dpi').onblur=()=>{if(!invalid&&+$('dpi').value!==draft[key()])render()}
+ $('slider').oninput=e=>{let x=+e.target.value;set(x<=120?x*50:6000+(x-120)*100)}
+ $('minus').onclick=()=>set(Math.max(50,draft[key()]-(draft[key()]>6000?100:50)))
+ $('plus').onclick=()=>set(Math.min(32000,draft[key()]+(draft[key()]>=6000?100:50)))
+ }
+ const left=$('controls')
+ left.append(p.querySelector('.block'))
+ const extra=document.createElement('div');left.append(extra)
+ extra.innerHTML=block(185,'根据续航需求选择传感器工作模式。',group(185,[[0,'低功耗'],[1,'高性能']]))+
+ block(10,'鼠标抬离桌面后停止追踪的高度。',group(10,[[1,'1 mm'],[2,'2 mm']]))+
+ (169 in draft?'<div class="row spread"><h2>按键防抖</h2><em id="ms">'+draft[169]+' ms</em></div><md-slider aria-label="按键防抖" min="1" max="20" id="deb" value="'+draft[169]+'"></md-slider>':'')+
+ [[181,'提高响应速度，耗电量也会增加。'],[171,'协调传感器采样与数据回报。'],[175,'辅助光标沿直线移动。'],[177,'减少高灵敏度下的轨迹抖动。']].map(([k,t])=>'<div class="row spread item"><div><b>'+names[k]+'</b><p>'+t+'</p></div><button role="switch" aria-label="'+names[k]+'" aria-checked="'+!!draft[k]+'" class="switch '+(draft[k]?'active':'')+'" data-key="'+k+'" data-val="'+(draft[k]?0:1)+'" '+(k in draft?'':'disabled')+'></button></div>').join('')
+ if(draft[181])extra.querySelector('.item').insertAdjacentHTML('afterend',timer(183,[3,6,12,30,60,90]))
+ p.insertAdjacentHTML('beforeend','<div class="quicknote"><b>G3M Pro · 升级版</b><p>点选已保存的档位立即切换。编辑后应用到鼠标。</p><div id="actual"></div></div>')
+ if($('deb'))$('deb').oninput=e=>{$('ms').textContent=e.target.value+' ms';change(169,+e.target.value,false)}
+ }else if(tab===2){keysPanel(p)}
+ else if(tab===3){macroPanel(p)}
+ else if(tab===4){devicePanel(p)}
+ else{
+ p.innerHTML='<h2>本地方案</h2><p>保存当前草稿的全部调节项，载入后可继续修改。</p><form class="row block"><input id="name" maxlength="32" required placeholder="方案名称" aria-label="方案名称"><button class="btn">保存方案</button></form><div id="list"></div><div class="block"><h2>从备份恢复</h2><p>选取本机 backups 目录中的 .json 或 .bin 文件。仅恢复可识别的参数，不会立即写入鼠标。</p><br><button class="btn" id="import">选择备份文件</button><input hidden type="file" id="file" accept=".bin,.json"></div>'
+ p.querySelector('form').onsubmit=e=>{
+ e.preventDefault();const name=$('name').value.trim()
+ if(!name||profiles.some(x=>x.name===name))return message('请使用未重复的有效名称',true)
+ const next=[{name,values:{...draft}},...profiles];if(store('profiles',next)){profiles=next;render();message('已保存到本地浏览器')}
+ }
+ if(!profiles.length)$('list').textContent='还没有保存方案'
+ profiles.forEach((x,i)=>{
+ const el=document.createElement('div');el.className='item row spread'
+ el.innerHTML='<div class="wrap"><b></b><p></p></div><div class="row"><button class="btn">载入</button><button class="btn">删除</button></div>'
+ el.querySelector('b').textContent=x.name;el.querySelector('p').textContent=(x.values[12+4*x.values[4]]??'—')+' DPI · '+(x.values[0]?hz(x.values[0]):'—')+' Hz'
+ const [load,del]=el.querySelectorAll('button')
+ load.onclick=()=>loadDraft(x.values)
+ del.onclick=()=>review('删除方案？',[x.name],'删除',()=>{const next=profiles.filter((_,j)=>i!==j);if(store('profiles',next)){profiles=next;render()}})
+ $('list').append(el)
+ })
+ $('import').onclick=()=>$('file').click()
+ $('file').onchange=async e=>{
+ try{
+ const file=e.target.files[0]
+ if(file.size>65536)throw Error()
+ const values=file.name.endsWith('.json')?JSON.parse(await file.text()).values:unpack(new Uint8Array(await file.arrayBuffer()))
+ loadDraft(values)
+ }catch{message('备份内容不匹配或校验失败',true)}
+ }
+ }
+ if(tab===5)profileTools(p)
+ document.querySelectorAll('[data-time]').forEach(el=>el.onchange=()=>change(el.dataset.time,+el.value))
+ materialize()
+ document.querySelectorAll('[data-key]').forEach(b=>b[b.localName==='md-switch'?'onchange':'onclick']=()=>{if(invalid)return $('dpi').focus();const {key:k,val}=b.dataset;if(k==='4')return selectStage(+val);change(k,+val);document.querySelector('[data-key="'+k+'"][data-val="'+val+'"]')?.focus({preventScroll:true})})
+ status()
+}
+function loadDraft(values){
+ try{values=checkedProfile(values)}catch{return message('配置项不兼容，未载入',true)}
+ review('载入配置？',['将替换当前草稿，鼠标上的设置保持不变。'],'载入',()=>{draft={...base.values,...values};tab=0;invalid=false;render();store('pending',edits());message('已载入草稿，请核对后应用')})
+}
+tabs.forEach((b,i)=>b&&(b.onclick=()=>{stopRecording();if(invalid)return $('dpi').focus();tab=i;render()}))
+$('undo').onclick=()=>{draft={...base.values};invalid=false;reason=live?'':'离线编辑 · 移动唤醒后自动连接';render();store('pending',{})}
+$('save').onclick=()=>{
+ if(Object.keys(edits()).some(k=>k==='2'||(+k>=12&&+k<=32))){
+ sortEditedStages();store('pending',edits());render()
+ if(!Object.keys(edits()).length)return
+ }
+ const rows=Object.entries(edits()).map(([k,v])=>(fieldName(k)||names[k]||'档位 '+((k-12)/4+1))+'　'+pretty(k,base.values[k])+' → '+pretty(k,v))
+ review('确认写入鼠标',rows.concat('原配置将自动备份，写入后会回读校验。'),'确认写入',()=>sync(true))
+}
+async function sync(write=false,action=''){
+ stopRecording();positionPins()
+ if(invalid){$('dpi').focus();return}
+ if(busy)return
+ clearTimeout(retry);busy=true;reason=action==='pair'?'配对中，请同时按住左、中、右键 3 秒':write?'写入并校验中…':'正在读取设备…'
+ $('main').inert=true;status()
+ const pending=edits()
+ try{
+ const res=await fetch('/mouse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action?{action,id:base.id,confirm:action.toUpperCase()}:write?{id:base.id,edits:pending}:{}),signal:AbortSignal.timeout(90000)})
+ const data=await res.json();if(data.error)throw Error(data.error)
+ if(data.paired){live=false;reason='配对完成，正在同步';return}
+ const keep=write?{}:Object.fromEntries(Object.entries(pending).filter(([k,v])=>k in data.values&&(k!='4'||v<(pending[2]||data.count))))
+ base=data;draft={...data.values,...keep};live=true
+ reason=action==='pair'?'配对中，请同时按住左、中、右键 3 秒':write?'写入成功 · 回读校验通过':Object.keys(keep).length?'已重新读取，保留了草稿，请核对差异':''
+ store('last',base);store('pending',edits())
+ }catch(e){
+ live=false;reason=e.message.includes('休眠')?'鼠标休眠中 · 移动唤醒后自动连接':e.message.replace('请移动鼠标后重新读取','正在自动重连')
+ if(!resolvable(reason))reason='无法连接，请检查本地服务和接收器'
+ if(write)reason+=' · 草稿已保留，正在自动同步'
+ }finally{busy=false;$('main').inert=false;render()}
+}
+function resolvable(s){return /[一-龥]/.test(s)}
+
+initTools();render();sync();startPulse()
+</script></html>
